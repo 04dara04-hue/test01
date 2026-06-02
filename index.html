@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>행운의 룰렛 게임</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; overflow-x: hidden; }
+        .wheel-container { position: relative; width: 100%; max-width: 400px; margin: 0 auto; }
+        canvas { width: 100%; height: auto; cursor: pointer; }
+        .pointer {
+            position: absolute; top: -10px; left: 50%; transform: translateX(-50%);
+            width: 0; height: 0; border-left: 15px solid transparent; border-right: 15px solid transparent;
+            border-top: 30px solid #ef4444; z-index: 10;
+        }
+        @keyframes pop {
+            0% { transform: scale(0.8); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop { animation: pop 0.3s ease-out forwards; }
+        #confettiCanvas { position: fixed; top: 0; left: 0; pointer-events: none; z-index: 100; }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <canvas id="confettiCanvas"></canvas>
+
+    <div class="max-w-4xl mx-auto bg-white rounded-2xl shadow-xl p-6 md:p-8">
+        <h1 class="text-3xl font-bold text-gray-800 text-center mb-8">행운의 룰렛</h1>
+
+        <div class="grid md:grid-cols-2 gap-8">
+            <div class="flex flex-col gap-4">
+                <div class="flex gap-2">
+                    <input type="text" id="itemInput" placeholder="항목 입력" class="flex-1 border rounded-lg p-3 outline-none focus:ring-2 focus:ring-indigo-400">
+                    <button onclick="addItem()" class="bg-indigo-600 text-white px-6 py-2 rounded-lg hover:bg-indigo-700 transition">추가</button>
+                </div>
+                <div id="itemList" class="flex flex-wrap gap-2 min-h-[100px] border p-4 rounded-lg bg-gray-50"></div>
+                <button id="spinBtn" onclick="spinWheel()" class="w-full bg-red-500 text-white font-bold py-4 rounded-xl text-lg hover:bg-red-600 transition shadow-lg transform active:scale-95">돌리기!</button>
+            </div>
+
+            <div class="wheel-container">
+                <div class="pointer"></div>
+                <canvas id="rouletteCanvas" width="400" height="400"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('rouletteCanvas');
+        const ctx = canvas.getContext('2d');
+        let items = ['피자', '햄버거', '치킨', '한식', '중식', '일식'];
+        let startAngle = 0;
+        let arc = Math.PI / (items.length / 2);
+        let spinTimeout = null;
+        let spinTime = 0;
+        let spinTimeTotal = 0;
+        let isSpinning = false;
+
+        const synth = new Tone.PolySynth(Tone.Synth).toDestination();
+        const colors = ['#f87171', '#fb923c', '#fbbf24', '#a3e635', '#22d3ee', '#818cf8', '#c084fc', '#f472b6'];
+
+        const confettiCanvas = document.getElementById('confettiCanvas');
+        const cCtx = confettiCanvas.getContext('2d');
+        let particles = [];
+
+        function resizeConfetti() {
+            confettiCanvas.width = window.innerWidth;
+            confettiCanvas.height = window.innerHeight;
+        }
+        window.onresize = resizeConfetti;
+        resizeConfetti();
+
+        function createConfetti() {
+            particles = [];
+            for (let i = 0; i < 200; i++) {
+                particles.push({
+                    x: Math.random() * window.innerWidth,
+                    y: Math.random() * window.innerHeight - window.innerHeight,
+                    r: Math.random() * 6 + 2,
+                    d: Math.random() * 10 + 2,
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    tilt: Math.random() * 10 - 5
+                });
+            }
+        }
+
+        function drawConfetti() {
+            cCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+            particles.forEach((p, i) => {
+                cCtx.beginPath();
+                cCtx.lineWidth = p.r;
+                cCtx.strokeStyle = p.color;
+                cCtx.moveTo(p.x + p.tilt + p.r / 4, p.y);
+                cCtx.lineTo(p.x + p.tilt, p.y + p.tilt + p.r / 4);
+                cCtx.stroke();
+                // 속도 증가: 기존 + 1을 + 5로 변경하여 더 빠르게 낙하
+                p.y += Math.cos(p.d) + 5 + p.r / 2;
+                if (p.y > window.innerHeight) particles.splice(i, 1);
+            });
+            if (particles.length > 0) requestAnimationFrame(drawConfetti);
+        }
+
+        function draw() {
+            arc = Math.PI / (items.length / 2);
+            ctx.clearRect(0, 0, 400, 400);
+            for(let i = 0; i < items.length; i++) {
+                const angle = startAngle + i * arc;
+                ctx.fillStyle = colors[i % colors.length];
+                ctx.beginPath();
+                ctx.arc(200, 200, 190, angle, angle + arc, false);
+                ctx.lineTo(200, 200);
+                ctx.fill();
+                ctx.stroke();
+                ctx.save();
+                ctx.fillStyle = "black";
+                ctx.translate(200 + Math.cos(angle + arc / 2) * 130, 200 + Math.sin(angle + arc / 2) * 130);
+                ctx.rotate(angle + arc / 2 + Math.PI / 2);
+                ctx.fillText(items[i], -ctx.measureText(items[i]).width / 2, 0);
+                ctx.restore();
+            }
+        }
+
+        function rotate() {
+            spinTime += 30;
+            if(spinTime >= spinTimeTotal) { stopRotate(); return; }
+            let spinAngle = spinAngleStart - easeOut(spinTime, 0, spinAngleStart, spinTimeTotal);
+            startAngle += (spinAngle * Math.PI / 180);
+            draw();
+            spinTimeout = requestAnimationFrame(rotate);
+        }
+
+        function easeOut(t, b, c, d) {
+            let ts = (t /= d) * t;
+            let tc = ts * t;
+            return b + c * (tc + -3 * ts + 3 * t);
+        }
+
+        function spinWheel() {
+            if (isSpinning || items.length < 2) return;
+            isSpinning = true;
+            spinAngleStart = Math.random() * 10 + 10;
+            spinTime = 0;
+            spinTimeTotal = Math.random() * 3 + 4 * 1000;
+            rotate();
+        }
+
+        function stopRotate() {
+            cancelAnimationFrame(spinTimeout);
+            let degrees = startAngle * 180 / Math.PI + 90;
+            let arcd = arc * 180 / Math.PI;
+            let index = Math.floor((360 - degrees % 360) / arcd);
+            isSpinning = false;
+            
+            Tone.start();
+            const now = Tone.now();
+            synth.triggerAttackRelease("C4", "0.2", now);
+            synth.triggerAttackRelease("E4", "0.2", now + 0.15);
+            synth.triggerAttackRelease("G4", "0.2", now + 0.3);
+            synth.triggerAttackRelease("C5", "0.5", now + 0.45);
+            
+            createConfetti();
+            drawConfetti();
+            
+            const resultDiv = document.createElement('div');
+            resultDiv.className = "fixed inset-0 flex items-center justify-center bg-black/50 z-50";
+            resultDiv.innerHTML = `
+                <div class="bg-white p-8 rounded-3xl shadow-2xl text-center animate-pop max-w-sm w-full mx-4">
+                    <div class="text-6xl mb-4">🎉</div>
+                    <h2 class="text-2xl font-bold mb-2 text-gray-800">축하합니다!</h2>
+                    <p class="text-4xl font-extrabold text-indigo-600 my-6 py-4 bg-indigo-50 rounded-xl">${items[index]}</p>
+                    <button onclick="this.parentElement.parentElement.remove()" class="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-700 transition">확인</button>
+                </div>`;
+            document.body.appendChild(resultDiv);
+        }
+
+        function addItem() {
+            const input = document.getElementById('itemInput');
+            if(input.value.trim()) {
+                items.push(input.value.trim());
+                input.value = '';
+                updateList();
+                draw();
+            }
+        }
+
+        function removeItem(index) {
+            items.splice(index, 1);
+            updateList();
+            draw();
+        }
+
+        function updateList() {
+            const list = document.getElementById('itemList');
+            list.innerHTML = '';
+            items.forEach((item, idx) => {
+                const span = document.createElement('span');
+                span.className = "bg-gray-200 px-3 py-1 rounded-full flex items-center gap-2";
+                span.innerHTML = `${item} <button onclick="removeItem(${idx})" class="text-red-500 font-bold">×</button>`;
+                list.appendChild(span);
+            });
+        }
+
+        window.onload = () => {
+            updateList();
+            draw();
+        };
+    </script>
+</body>
+</html>
